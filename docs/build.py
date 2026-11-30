@@ -116,7 +116,7 @@ def header(here: str) -> str:
         return f'<a href="{href}"{cur}>{label}</a>'
     return f"""<header class="lab">
   <div class="wrap bar">
-    <span class="wordmark"><a href="overview.html">Sebastian Garcia-Torres</a><span class="sep">/</span><span class="here">Methods Lab</span></span>
+    <span class="wordmark"><a href="https://www.sgarciatorres.com/">Sebastian Garcia-Torres</a><span class="sep">/</span><a class="here" href="overview.html">Methods Lab</a></span>
     <nav aria-label="Methods Lab">
       {lk('overview.html', 'Overview', 'home')}
       {lk('ensemble-hte.html', 'Ensemble HTE', 'hte')}
