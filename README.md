@@ -90,5 +90,4 @@ docs/       generated pages (published with GitHub Pages) and build.py
 ## Author
 
 Sebastian Garcia-Torres, Harvard Center for International Development.
-[sgarciatorres.com](https://www.sgarciatorres.com). Code released under the MIT
-licence; see [LICENSE](LICENSE).
+[sgarciatorres.com](https://www.sgarciatorres.com).
