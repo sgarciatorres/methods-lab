@@ -8,8 +8,8 @@ against the truth that generated it.
 
 | | Demo | Language | Runtime |
 |---|---|---|---|
-| 1 | [Heterogeneous treatment effects from many sample splits](code/ensemble_hte_demo.R) | R | ~4 min |
-| 2 | [Predicting a rare outcome with missing survey answers](code/imbalanced_prediction_demo.py) | Python | ~9 min |
+| 1 | [Heterogeneous treatment effects from many sample splits](code/ensemble_hte_demo.R) | R | ~5 min |
+| 2 | [Predicting a rare outcome with missing survey answers](code/imbalanced_prediction_demo.py) | Python | ~10 min |
 
 ## 1. Heterogeneous treatment effects from many sample splits
 
