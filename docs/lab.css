@@ -176,6 +176,9 @@ header.lab nav a {
 }
 header.lab nav a:hover { color: var(--crimson); text-decoration: none; }
 header.lab nav a[aria-current="page"] { color: var(--crimson); border-bottom-color: var(--crimson); }
+/* The way back to the main site, set apart from the lab's own pages. */
+header.lab nav a.home-link { padding-right: 1.2rem; border-right: 1px solid var(--hairline); border-bottom: none; }
+header.lab nav .lbl-short { display: none; }
 .theme-toggle {
   flex: none; align-self: center;
   width: 2rem; height: 2rem; padding: 0;
@@ -628,6 +631,9 @@ footer.lab .bar {
   .wordmark { flex: 1 1 auto; font-size: 0.92rem; }
   .theme-toggle { order: 2; margin-left: auto; }
   header.lab nav { order: 3; flex-basis: 100%; margin-left: 0; gap: 1rem; }
+  header.lab nav .lbl-long { display: none; }
+  header.lab nav .lbl-short { display: inline; }
+  header.lab nav a.home-link { padding-right: 1rem; }
   header.lab nav a { font-size: 0.88rem; }
   html { scroll-padding-top: calc(6.4rem + env(safe-area-inset-top, 0px)); }
   .codeblock .head .note-txt { display: none; }

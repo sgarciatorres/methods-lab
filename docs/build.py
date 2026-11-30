@@ -111,16 +111,22 @@ TOGGLE = """<button class="theme-toggle" type="button" aria-label="Switch theme"
 
 
 def header(here: str) -> str:
-    def lk(href, label, key):
+    def lk(href, label, key, short=None):
         cur = ' aria-current="page"' if key == here else ""
-        return f'<a href="{href}"{cur}>{label}</a>'
+        if short is None:
+            return f'<a href="{href}"{cur}>{label}</a>'
+        # a shorter label on phones, so the nav stays on one line
+        return (f'<a href="{href}"{cur} aria-label="{label}">'
+                f'<span class="lbl-long" aria-hidden="true">{label}</span>'
+                f'<span class="lbl-short" aria-hidden="true">{short}</span></a>')
     return f"""<header class="lab">
   <div class="wrap bar">
     <span class="wordmark"><a href="https://www.sgarciatorres.com/">Sebastian Garcia-Torres</a><span class="sep">/</span><a class="here" href="overview.html">Methods Lab</a></span>
     <nav aria-label="Methods Lab">
+      <a class="home-link" href="https://www.sgarciatorres.com/">&larr; Home</a>
       {lk('overview.html', 'Overview', 'home')}
-      {lk('ensemble-hte.html', 'Ensemble HTE', 'hte')}
-      {lk('imbalanced-prediction.html', 'Imbalanced prediction', 'imb')}
+      {lk('ensemble-hte.html', 'Ensemble HTE', 'hte', 'HTE')}
+      {lk('imbalanced-prediction.html', 'Imbalanced prediction', 'imb', 'Imbalanced')}
     </nav>
     {TOGGLE}
   </div>
@@ -134,14 +140,23 @@ FOOTER = """<footer class="lab">
 </footer>"""
 
 
-LAB_JS = '<script src="lab.js"></script>'
+# Versioned by content, so a browser holding an older copy (GitHub Pages
+# lets browsers reuse files for ten minutes) fetches the new one at once
+# instead of pairing new pages with old styles.
+def _ver(name):
+    import hashlib
+    return hashlib.md5((HERE / name).read_bytes()).hexdigest()[:8]
+
+
+LAB_JS = f'<script src="lab.js?v={_ver("lab.js")}"></script>'
+CSS_VER = _ver("lab.css")
 
 
 def page(title: str, here: str, body: str, data_blocks: str = LAB_JS, standalone=True) -> str:
     head = f"""<title>{title}</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 {FONTS}
-<link rel="stylesheet" href="lab.css">
+<link rel="stylesheet" href="lab.css?v={CSS_VER}">
 {THEME_BOOT}"""
     inner = f"{head}\n{header(here)}\n<main>\n{body}\n</main>\n{FOOTER}\n{data_blocks}"
     if not standalone:
