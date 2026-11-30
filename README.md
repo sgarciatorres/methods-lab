@@ -8,45 +8,47 @@ against the truth that generated it.
 
 | | Demo | Language | Runtime |
 |---|---|---|---|
-| 1 | [Heterogeneous treatment effects from many sample splits](code/ensemble_hte_demo.R) | R | ~5 min |
-| 2 | [Predicting a rare outcome with missing survey answers](code/imbalanced_prediction_demo.py) | Python | ~10 min |
+| 1 | [Heterogeneous treatment effects from many sample splits](code/ensemble_hte_demo.R) | R | ~10 min |
+| 2 | [Predicting a rare outcome with missing survey answers](code/imbalanced_prediction_demo.py) | Python | ~25 min |
 
 ## 1. Heterogeneous treatment effects from many sample splits
 
-In an RCT you can always estimate the average effect. To learn *for whom* the
-treatment works you have to learn a CATE proxy from the data, and then you are
-testing a hypothesis read off the same data. Generic ML (Chernozhukov, Demirer,
-Duflo & Fernández-Val) splits the sample: learn the proxy on one part, do
-inference on the other. A single split is arbitrary, though, and the answer
-moves with the seed. Fava (2025) gives a central limit theorem for estimators
-averaged over many splits, which turns "run it 200 times and pool" into an
-inference procedure rather than a robustness check.
+In an RCT the average effect is the easy part. Learning *for whom* the
+treatment works means estimating an effect proxy from the data and then testing
+a hypothesis read off that same data. Generic ML (Chernozhukov, Demirer, Duflo
+& Fernández-Val) splits the sample — the proxy is learned on one part, the
+tests run on the other — and, because a single split is arbitrary, repeats the
+split many times and reports medians with doubled p-values, which is valid and
+deliberately conservative. Fava (2025, arXiv:2511.04957) proves a central limit
+theorem for split-sample averages, an exact and less conservative way to pool;
+his package [`ensembleHTE`](https://github.com/bfava/ensembleHTE) implements it
+and is the one to use in production work.
 
-The script simulates a stratified, cluster-randomized trial with a known CATE;
-within every fold runs an R-loss tournament of six learners and averages the
-winners into the proxy; estimates BLP, GATES and CLAN fold by fold; and pools
-them, reporting each estimate next to the truth.
-
-> Fava, B. (2025). *Training and Testing with Multiple Splits: A Central Limit
-> Theorem for Split-Sample Estimators.* arXiv:2511.04957.
-> The mechanics are spelled out by hand here so they are readable; for
-> production work use the authors' package,
-> [`ensembleHTE`](https://github.com/bfava/ensembleHTE).
+This script keeps the conservative median pooling and spells every step out by
+hand: a simulated stratified, cluster-randomized trial with known effects; an
+R-loss tournament of six learners inside every fold; BLP, GATES and CLAN
+estimated fold by fold and pooled, each estimate reported next to the value it
+is estimating. A second script, [`mc_size_check.R`](code/mc_size_check.R), runs
+the entire procedure on simulated trials with and without heterogeneity and
+counts rejections, measuring the size and power of the pooled test.
 
 ## 2. Predicting a rare outcome with missing survey answers
 
 A school survey asks a sensitive yes/no question. About a third of students
-skip it, and about 3% of those who answer say yes. The goal is the share of
-yes answers in each school × grade × gender cell, the peer-exposure regressor
-in a second stage, so the model never needs to be right about any one
-student; it needs the cell averages to be right.
+skip it, and those who skip it are, judging by their other answers, more at
+risk. The goal is the share of yes answers in each school × grade × gender
+cell, the peer-exposure regressor in a second stage.
 
-Part 1 builds the pipeline end to end: impute, handle the imbalance, choose a
-threshold, validate at the cell level. Part 2 runs the experiments that justify
-each choice. The headline: **oversampling does not make the model better at
-telling who is positive, it makes it less reluctant to say so.** Recall at a
-0.5 cutoff rises sharply while ranking quality does not improve. If you need a
-rate rather than a watchlist, set the threshold directly.
+Part 1 builds the pipeline on one simulated survey: impute the features
+without the outcome, handle the imbalance, cross-fit the model over all
+respondents, recalibrate its probabilities, and build the cell shares by
+summing the probabilities of the non-respondents. Part 2 repeats the
+experiments behind each choice on five simulated surveys. Two results:
+oversampling raises recall at a 0.5 cutoff but lowers ranking quality, and
+summing recalibrated probabilities gives more accurate cell shares than
+counting yes/no labels, with an approximately unbiased second-stage
+coefficient. It does not remove all of the non-response bias, and
+second-stage standard errors still have to account for the first stage.
 
 Features are named for the role they play (`sig_*` carry signal, `noise_*` are
 independent draws), so nothing depends on taking the author's word for which

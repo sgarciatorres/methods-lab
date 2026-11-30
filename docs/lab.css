@@ -474,6 +474,9 @@ table.data td.name { font-family: var(--serif); font-size: 0.95rem; white-space:
 table.data .star { color: var(--crimson); }
 table.data tr.rule td { border-top: 1px solid var(--ink); }
 
+/* ---- range across simulated surveys, under a mean ---- */
+table.data .rng { display: block; font-size: 0.7rem; color: var(--muted); }
+
 /* ---- table notes, as under a table in a paper ---- */
 p.tnote { font-size: 0.86rem; line-height: 1.5; max-width: 46rem; margin: -1rem 0 1.8rem; }
 p.tnote i { font-style: italic; color: var(--ink); }

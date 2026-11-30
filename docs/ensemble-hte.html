@@ -38,28 +38,59 @@
   <div class="wrap" style="padding-block: clamp(2.2rem, 5vh, 3.4rem)">
     <p class="eyebrow">Method 01 &middot; R</p>
     <h1>Heterogeneous treatment effects</h1>
-    <dl class="goal"><dt>Question</dt><dd>In a randomised trial, is the effect the same for everyone, and if not, who gains and who loses?</dd><dt>Input</dt><dd>Outcome, treatment, covariates, and the assignment probability. Clustered and stratified designs are handled.</dd><dt>Output</dt><dd>Three things: how much heterogeneity there is (BLP), the effect in each quartile of predicted benefit (GATES), and which covariates describe the most- and least-affected groups (CLAN). Each with a standard error and a p-value.</dd><dt>Use it when</dt><dd>You have an experiment, you suspect the effect varies, and you need the result to survive a referee who asks what would have happened under a different random seed.</dd></dl>
+    <dl class="goal"><dt>Question</dt><dd>In a randomised trial, is the effect the same for everyone, and if not, who gains and who loses?</dd><dt>Input</dt><dd>Outcome, treatment, covariates, and the assignment probabilities. Clustered and stratified designs are handled.</dd><dt>Output</dt><dd>Three summaries, each with a standard error and a p-value: how much heterogeneity there is (BLP), the effect in each quartile of predicted benefit (GATES), and which covariates describe the most- and least-affected groups (CLAN).</dd><dt>Use it when</dt><dd>The effect of an experiment may vary across people, and the finding has to hold up when a referee asks what another random split would have shown.</dd></dl>
+    <div class="narrow" style="margin-top:2rem">
+      <p>Randomised trials are usually summarised by one number, the average effect. Averages
+        hide structure: a program can help some participants, leave most unchanged and harm
+        others, and whether it should be scaled, targeted or redesigned depends on that
+        structure. The difficulty is that individual effects have to be estimated with flexible
+        methods, and a hypothesis suggested by a fitted model cannot be tested on the data that
+        produced it.</p>
+      <p>Chernozhukov, Demirer, Duflo and Fern&aacute;ndez-Val resolve this by changing the
+        target of inference. Instead of the individual effect function, they test three summaries
+        of it, each estimated on data the learner never saw: the best linear predictor of the
+        effect (BLP), the average effect by group of predicted benefit (GATES), and the covariate
+        profile of the most and least affected (CLAN). A single sample split is
+        arbitrary, and the answer moves with the seed, so the procedure is repeated over many
+        splits and the medians are reported, with p-values doubled to pay for taking the median.
+        This is valid and deliberately conservative. Fava (2025) proves a central limit theorem
+        for split-sample averages, which gives an exact and less conservative way to pool the
+        splits; his <code class="inline">ensembleHTE</code> package implements it.</p>
+      <p>This page implements the median-pooled procedure step by step in plain R and runs it on
+        a simulated trial in which every individual effect is known, so each estimate appears
+        next to the value it is estimating. Two parts go beyond a demonstration.
+        Section&nbsp;2 shows how far the answer moves across splits, which is the problem the
+        pooling exists to solve, and Section&nbsp;6 reruns the entire procedure on
+        150 trials with no heterogeneity at all, to measure how often the pooled test
+        rejects a true null. The implementation is a simplified version of a pipeline I built and
+        use as a research assistant in the analysis of a randomised controlled trial; the run box
+        lists the simplifications.</p>
+      <p>The rest of the page is organised as follows. Section&nbsp;1 states what is estimated
+        and where this implementation differs from the original procedure. Sections 2 and 3
+        present the splitting problem and the estimation pipeline. Sections 4 and 5 describe the
+        simulated trial and the results, Section&nbsp;6 the size and power of the pooled tests,
+        and Section&nbsp;7 whether the ensemble of learners earns its place.</p>
+    </div>
   </div>
 
   <section class="band"><div class="wrap">
-    <h2><span class="num">01</span>Where this comes from</h2>
+    <h2><span class="num">01</span>The method</h2>
     <div class="narrow">
-      <p>The method is Chernozhukov, Demirer, Duflo and Fern&aacute;ndez-Val's generic machine
-        learning inference. Their insight is that you cannot do inference on an individual-level
-        effect function estimated by machine learning, but you can do valid inference on three
-        summaries of it, provided the summaries are estimated on data the machine learning never
-        saw. Those summaries are the BLP, GATES and CLAN above.</p>
-      <p>Because the summaries depend on which half of the data was used for learning, a single
-        split is arbitrary. Their answer is to repeat the split many times, report the median, and
-        adjust the p-value by a factor of two. This is valid and deliberately conservative.</p>
-      <p>Fava (2025) proves a central limit theorem for estimators averaged over many sample
-        splits. That gives an asymptotic distribution for the pooled estimate, so running the
-        procedure many times becomes part of the estimator rather than a robustness check. The
-        <code class="inline">ensembleHTE</code> package implements it.</p>
+      <p>The three estimands answer the questions applied work asks. The BLP regression measures
+        whether the predicted effects line up with the true ones at all: its second coefficient
+        is zero when the prediction is pure noise and grows with genuine heterogeneity. GATES
+        sorts people into quartiles of predicted benefit and estimates the effect in each, which
+        gives the shape of the heterogeneity. CLAN describes who sits in the extreme quartiles.
+        All three are estimated on held-out data only.</p>
+      <p>Table&nbsp;1 lists what this implementation keeps from Chernozhukov et&nbsp;al. and
+        where it differs. The differences are in the plumbing rather than the estimands:
+        cross-fitting instead of one auxiliary and one main sample, so that every observation is
+        held out once per repetition, and a tournament that chooses the learner inside each fold
+        instead of a single learner chosen in advance.</p>
     </div>
     <div class="tablewrap">
       <table class="data cmp">
-        <caption>What this implementation keeps from each</caption>
+        <caption>Table 1: The original procedure and this implementation</caption>
         <thead><tr><th></th><th>Chernozhukov et&nbsp;al.</th><th>This implementation</th></tr></thead>
         <tbody>
           <tr><td class="name">Estimands</td><td class="name">BLP, GATES, CLAN</td><td class="name">the same, unchanged</td></tr>
@@ -68,14 +99,14 @@
           <tr><td class="name">Point estimate</td><td class="name">median over splits</td><td class="name">median over all 180 fold-level estimates</td></tr>
           <tr><td class="name">Standard error</td><td class="name">split-specific bounds, median-aggregated</td><td class="name">&radic;median(se&sup2;&nbsp;+&nbsp;(est&nbsp;&minus;&nbsp;median)&sup2;)</td></tr>
           <tr><td class="name">p-value</td><td class="name">2&nbsp;&times;&nbsp;median of split p-values</td><td class="name">min(1,&nbsp;2&nbsp;&times;&nbsp;min(median&nbsp;p&#8314;,&nbsp;median&nbsp;p&#8315;))</td></tr>
-          <tr><td class="name">Justification</td><td class="name">conservative by construction</td><td class="name">CLT for split-sample estimators, Fava (2025)</td></tr>
+          <tr><td class="name">Justification</td><td class="name">conservative by construction</td><td class="name">the same; Section&nbsp;6 measures the conservatism</td></tr>
         </tbody>
       </table>
     </div>
     <div class="narrow">
-      <p class="sub">For the published Chernozhukov et&nbsp;al. estimator as such, use
-        <a href="https://cran.r-project.org/package=GenericML" target="_blank" rel="noopener">GenericML</a>.
-        For the many-splits version, use
+      <p class="sub">The published Chernozhukov et&nbsp;al. estimator is implemented in
+        <a href="https://cran.r-project.org/package=GenericML" target="_blank" rel="noopener">GenericML</a>;
+        the averaged many-splits estimator of Fava (2025) in
         <a href="https://github.com/bfava/ensembleHTE" target="_blank" rel="noopener">ensembleHTE</a>.
         The script here spells the steps out in plain R instead of calling either, so that each
         one can be read and changed.</p>
@@ -86,18 +117,18 @@
     <h2><span class="num">02</span>Why one split is not enough</h2>
     <div class="narrow">
       <p>The demo runs the whole procedure 60 times on the same data, changing only the
-        random split. Each run is what you would have reported if you had run the analysis once.
-        The heterogeneity coefficient ranges from 1.45 to 2.69 across
-        those runs.</p>
+        random split. Each run is what a single analysis would have reported. The heterogeneity
+        coefficient ranges from 1.45 to 2.69 across those runs.
+        Every run finds the heterogeneity, but the estimate it reports ranges from 1.45 to 2.69, a spread the reported standard error has to own.</p>
     </div>
     <figure class="wide">
       <div class="plot" id="fig-strip"></div>
-      <figcaption>Each tick is one complete run of the procedure: one seed, one answer. The
-        pooled estimate is 1.94. Averaging the runs' own standard
-        errors gives 0.487 and ignores the fact that the runs
-        disagree; adding the spread across runs gives 0.578,
-        19% wider. The wider
-        one is the honest interval.</figcaption>
+      <figcaption><b>Figure 1:</b> Each tick is one complete run of the procedure: one seed, one
+        answer. The pooled estimate is 1.94. Averaging the runs' own
+        standard errors gives 0.487 and ignores the fact that the
+        runs disagree; adding the spread across runs gives 0.578,
+        19 percent wider. The
+        wider interval is the honest one.</figcaption>
     </figure>
   </div></section>
 
@@ -124,7 +155,7 @@
     <text x="150" y="45" text-anchor="middle" font-size="10.5">folds 1&ndash;2: training complement</text>
     <text x="529" y="45" text-anchor="middle" font-size="10.5" fill="var(--s2)">fold 3: held out</text>
 
-    <text x="0" y="86" font-size="10.5" opacity="0.65">(a) ONE INNER SPLIT OF THE COMPLEMENT &mdash; ALSO BY HOUSEHOLD</text>
+    <text x="0" y="86" font-size="10.5" opacity="0.65">(a) ONE INNER SPLIT OF THE COMPLEMENT, ALSO BY HOUSEHOLD</text>
     <rect x="0" y="96" width="340" height="30" fill="var(--s1)" fill-opacity="0.16" stroke="var(--s1)" stroke-width="1"/>
     <rect x="342" y="96" width="110" height="30" fill="none" stroke="var(--s1)" stroke-width="1" stroke-dasharray="3 3"/>
     <text x="170" y="116" text-anchor="middle" font-size="10.5">fit part (3/4)</text>
@@ -158,9 +189,10 @@
     <text x="0" y="284" font-size="10" opacity="0.6">Repeat for each fold, then for each of M = 60 repetitions &rarr; 180 fold-level estimates.</text>
   </g>
 </svg></div>
-      <figcaption>One fold of one repetition. The inner split exists so the candidates can be
-        ranked on data none of them was fitted on. The winners are then refitted on the whole
-        training complement, because ranking was the only thing the score part was needed for.</figcaption>
+      <figcaption><b>Figure 2:</b> One fold of one repetition. The inner split exists so the
+        candidates can be ranked on data none of them was fitted on. The winners are then
+        refitted on the whole training complement, because ranking was the only thing the score
+        part was needed for.</figcaption>
     </figure>
     <div class="narrow">
       <p>Ranking six different learners on the same scale requires writing the effect function as
@@ -168,7 +200,7 @@
         probability e(x), the R-learner identity
         Y&nbsp;&minus;&nbsp;m(x)&nbsp;=&nbsp;(D&nbsp;&minus;&nbsp;e(x))&nbsp;&tau;(x)&nbsp;+&nbsp;error
         turns any regression learner into a candidate estimator of &tau;, and gives all of them a
-        common loss.</p>
+        common loss (Nie &amp; Wager, 2021).</p>
     </div>
     <details class="codeblock">
   <summary><span class="lang">R</span><span class="file">code/ensemble_hte_demo.R</span><span class="note-txt">the loss that ranks the candidates</span><button class="copy" type="button">copy</button></summary>
@@ -248,8 +280,8 @@ r_loss &lt;- <span class="hl-k">function</span>(Y, m_hat, D, e, tau_hat, w) {
     <div class="narrow">
       <p>Inference is one weighted regression per repetition and fold, on that fold's rows only,
         with Horvitz&ndash;Thompson weights 1/[p(1&minus;p)] and standard errors clustered at the
-        household. The proxy is demeaned and cut into quartiles within the fold; using a
-        full-sample mean or full-sample quantiles would let the other folds back in.</p>
+        household. The proxy is demeaned and cut into quartiles within the fold; a full-sample
+        mean or full-sample quantiles would let the other folds back in.</p>
     </div>
     <details class="codeblock">
   <summary><span class="lang">R</span><span class="file">code/ensemble_hte_demo.R</span><span class="note-txt">the best linear predictor, one fold at a time</span><button class="copy" type="button">copy</button></summary>
@@ -257,19 +289,25 @@ r_loss &lt;- <span class="hl-k">function</span>(Y, m_hat, D, e, tau_hat, w) {
 
 blp_fold &lt;- <span class="hl-k">function</span>(d, idx, ite) {
   W1 &lt;- d$D[idx] - d$prop_score[idx]
-  W2 &lt;- W1 * (ite[idx] - <span class="hl-f">mean</span>(ite[idx]))
+  S  &lt;- ite[idx] - <span class="hl-f">mean</span>(ite[idx])
+  W2 &lt;- W1 * S
   f  &lt;- <span class="hl-f">lm</span>(y ~ W1 + W2, data = <span class="hl-f">data.frame</span>(y = d$Y[idx], W1 = W1, W2 = W2),
            weights = <span class="hl-f">HT_w</span>(d$prop_score[idx]))
   V  &lt;- <span class="hl-f">vcovCL</span>(f, cluster = d$cluster_id[idx])
   b  &lt;- <span class="hl-f">coef</span>(f)
+  <span class="hl-c"># What each coefficient is estimating in this fold, computed from the</span>
+  <span class="hl-c"># true tau the simulation knows: beta1 targets the mean effect, and</span>
+  <span class="hl-c"># beta2 targets the slope of the true effect on the demeaned proxy --</span>
+  <span class="hl-c"># which exceeds 1 when the proxy is a compressed version of the truth.</span>
   <span class="hl-f">data.frame</span>(term = <span class="hl-f">c</span>(<span class="hl-s">&quot;beta1_ate&quot;</span>, <span class="hl-s">&quot;beta2_het&quot;</span>),
              estimate = <span class="hl-f">c</span>(b[[<span class="hl-s">&quot;W1&quot;</span>]], b[[<span class="hl-s">&quot;W2&quot;</span>]]),
-             se = <span class="hl-f">c</span>(<span class="hl-f">sqrt</span>(V[<span class="hl-s">&quot;W1&quot;</span>, <span class="hl-s">&quot;W1&quot;</span>]), <span class="hl-f">sqrt</span>(V[<span class="hl-s">&quot;W2&quot;</span>, <span class="hl-s">&quot;W2&quot;</span>])))
+             se = <span class="hl-f">c</span>(<span class="hl-f">sqrt</span>(V[<span class="hl-s">&quot;W1&quot;</span>, <span class="hl-s">&quot;W1&quot;</span>]), <span class="hl-f">sqrt</span>(V[<span class="hl-s">&quot;W2&quot;</span>, <span class="hl-s">&quot;W2&quot;</span>])),
+             target = <span class="hl-f">c</span>(<span class="hl-f">mean</span>(d$tau[idx]), <span class="hl-f">cov</span>(d$tau[idx], S) / <span class="hl-f">var</span>(S)))
 }</code></pre>
 </details>
     <details class="codeblock">
   <summary><span class="lang">R</span><span class="file">code/ensemble_hte_demo.R</span><span class="note-txt">pooling across splits</span><button class="copy" type="button">copy</button></summary>
-  <pre><code>dirts_agg &lt;- <span class="hl-k">function</span>(est, se) {
+  <pre><code>pool_splits &lt;- <span class="hl-k">function</span>(est, se) {
   ok &lt;- <span class="hl-f">is.finite</span>(est) &amp; <span class="hl-f">is.finite</span>(se) &amp; se &gt; <span class="hl-n">0</span>
   est &lt;- est[ok]; se &lt;- se[ok]
   med &lt;- <span class="hl-f">median</span>(est)
@@ -293,9 +331,10 @@ blp_fold &lt;- <span class="hl-k">function</span>(d, idx, ite) {
       <p style="font-family:var(--mono);font-size:0.86rem;margin-left:0.2rem">
         &tau;(x) = 0.45&middot;x1 + 0.90&middot;1{x1&gt;0.5}&middot;1{x2&gt;0} &minus; 0.55&middot;1{x4&lt;&minus;0.5} + 0.02</p>
       <p>part linear, part an interaction between two thresholds, part a threshold with the
-        opposite sign, so that no single learner family is right for all of it. The average effect
-        is -0.019 and 58% of people are harmed. A
-        trial report that stops at the average calls this a null result.</p>
+        opposite sign, so that no single learner family is right for all of it. The average
+        effect is -0.019 and 58 percent of people
+        are genuinely harmed. A trial report that stops at the average calls this a null
+        result.</p>
     </div>
     <div class="tiles">
       <div class="tile"><span class="k">-0.019</span><span class="l">true average effect</span></div>
@@ -309,25 +348,34 @@ blp_fold &lt;- <span class="hl-k">function</span>(d, idx, ite) {
     <h2><span class="num">05</span>Results</h2>
     <div class="narrow">
       <p>&beta;<sub>1</sub> is the average effect. &beta;<sub>2</sub> is the coefficient on the
-        demeaned proxy: it is 1 when the proxy is calibrated to the true effect, 0 when the proxy
-        is noise, and above 1 when the proxy is a compressed version of the truth, which is the
-        normal case.</p>
+        demeaned proxy: zero when the proxy is noise, one when the proxy equals the true effect.
+        When the proxy is a compressed version of the truth, which is the usual case, the slope
+        of the true effect on the proxy exceeds one, so a &beta;<sub>2</sub> above one is
+        expected. Because the simulation knows every true effect, the value each coefficient is
+        estimating can be computed exactly; Table&nbsp;2 reports it in the target column.</p>
     </div>
     <div class="tablewrap">
       <table class="data">
-        <caption>Best linear predictor, pooled over 180 fold-level estimates</caption>
+        <caption>Table 2: Best linear predictor of the treatment effect</caption>
         <thead><tr><th>term</th><th>estimate</th><th>SE</th><th>SE if splits ignored</th><th>p</th><th>target</th></tr></thead>
-        <tbody><tr><td class="name">&beta;<sub>1</sub> &mdash; average effect</td><td class="pos">0.009<span class="star"></span></td>
+        <tbody><tr><td class="name">&beta;<sub>1</sub> (average effect)</td><td class="pos">0.009<span class="star"></span></td>
 <td>0.116</td><td>0.099</td>
-<td>0.9319</td><td>-0.019</td></tr><tr><td class="name">&beta;<sub>2</sub> &mdash; heterogeneity loading</td><td class="pos">1.938<span class="star">***</span></td>
+<td>0.9319</td><td>-0.020</td></tr><tr><td class="name">&beta;<sub>2</sub> (heterogeneity loading)</td><td class="pos">1.938<span class="star">***</span></td>
 <td>0.578</td><td>0.487</td>
-<td>&lt;0.0001</td><td>1.000</td></tr></tbody>
+<td>&lt;0.0001</td><td>1.914</td></tr></tbody>
       </table>
     </div>
+    <p class="sub tnote"><i>Notes:</i> Medians over 180 fold-level estimates, with the
+      standard error inflated by the across-split spread and the doubled median p-value.
+      &ldquo;SE if splits ignored&rdquo; averages the fold-level standard errors instead. The
+      target column is computed from the true effects of the simulation: the mean effect for
+      &beta;<sub>1</sub>, and the slope of the true effect on the demeaned proxy for
+      &beta;<sub>2</sub>, aggregated across folds by median.</p>
     <div class="narrow">
-      <p>The average effect is recovered as a null (0.009 against a true
-        -0.019, p&nbsp;=&nbsp;0.93) and the heterogeneity is
-        found (p&nbsp;&lt; 0.0001).
+      <p>The average effect is recovered as a null (0.009 against a
+        true -0.019, p&nbsp;=&nbsp;0.93), and the
+        heterogeneity is found: 1.94 against a target of 1.91,
+        within one standard error of its target, with p&nbsp;&lt; 0.0001.
         Sorting people into quartiles of the proxy and estimating the effect separately in each
         gives the shape.</p>
     </div>
@@ -338,20 +386,21 @@ blp_fold &lt;- <span class="hl-k">function</span>(d, idx, ite) {
         <span><i class="l3"></i>pooled average effect</span>
       </p>
       <div class="plot" id="fig-gates"></div>
-      <figcaption>Sorted group average treatment effects. The rise from G1 to G4 is monotone,
-        both extreme groups separate from zero, and every estimate contains the truth in its
-        interval. The gap between the extreme quartiles is 1.67 against a true
+      <figcaption><b>Figure 3:</b> Sorted group average treatment effects. The rise from G1 to G4
+        is monotone, both extreme groups separate from zero, and four of the four estimates
+        contain the true group effect in their 95 percent interval. The gap between the extreme
+        quartiles is 1.67 against a true
         1.72.</figcaption>
     </figure>
 
     <div class="narrow">
-      <p>CLAN describes who is in the top group by comparing covariate means between the
-        most- and least-affected quartile. x1, x2 and x4 are the three covariates the true effect
-        depends on. x7 and x9 appear nowhere in it and are included as placebos.</p>
+      <p>CLAN compares covariate means between the most- and the least-affected quartile. x1, x2
+        and x4 are the three covariates the true effect depends on; x7 and x9 play no part in it
+        and are included as placebos.</p>
     </div>
     <div class="tablewrap">
       <table class="data">
-        <caption>Classification analysis &mdash; most-affected minus least-affected quartile</caption>
+        <caption>Table 3: Classification analysis, most- minus least-affected quartile</caption>
         <thead><tr><th>covariate</th><th>G1 mean</th><th>G4 mean</th><th>difference</th><th>SE</th><th>p</th></tr></thead>
         <tbody><tr><td class="name">x1</td>
 <td>-1.03</td><td>1.09</td>
@@ -371,26 +420,118 @@ blp_fold &lt;- <span class="hl-k">function</span>(d, idx, ite) {
 <td>0.110</td><td>0.7453</td></tr></tbody>
       </table>
     </div>
+    <div class="narrow">
+      <p>The three drivers separate sharply. Of the two placebos, x9 shows nothing (p&nbsp;=&nbsp;0.75), while x7 crosses the 5 percent threshold (p&nbsp;=&nbsp;0.0346). The CLAN
+        p-values are computed covariate by covariate, with no adjustment for the number of
+        comparisons, so among several placebos an occasional p-value below 0.05 is to be
+        expected; in applied work, the covariates to examine should be specified before
+        estimation.</p>
+    </div>
     <figure>
       <div class="plot" id="fig-proxy"></div>
-      <figcaption>The estimated proxy against the true effect, for 700 randomly chosen people.
-        Rank correlation 0.941: good enough to sort people, visibly not a
-        point estimate of any individual's effect. The compression towards the middle is what
-        &beta;<sub>2</sub>&nbsp;&gt;&nbsp;1 was reporting.</figcaption>
+      <figcaption><b>Figure 4:</b> The estimated proxy against the true effect, for 700 randomly
+        chosen people. Rank correlation 0.941: good enough to sort people,
+        visibly not a point estimate of any individual's effect. The compression towards the
+        middle is why the target for &beta;<sub>2</sub> exceeds one.</figcaption>
     </figure>
   </div></section>
 
   <section class="band"><div class="wrap">
-    <h2><span class="num">06</span>Does the ensemble earn its place?</h2>
+    <h2><span class="num">06</span>Does the test reject at the right rate?</h2>
     <div class="narrow">
-      <p>The demo refits every candidate on each fold, not just the winners, so each learner's own
-        cross-fitted proxy can be compared with the ensemble's. The comparison is on held-out
-        R-loss, which is the quantity the tournament minimises, with the rank correlation and RMSE
+      <p>A simulated trial in which the heterogeneity is found shows that the procedure can
+        detect an effect that is there. It does not show that the p-values mean what they claim.
+        That requires the opposite experiment: simulate many trials in which the treatment effect
+        is the same constant for everyone, run the entire procedure, from the tournament to the
+        pooling, on each of them, and count how often the tests reject. A test with
+        a nominal size of 5 percent may reject in at most about 5 percent of such trials; because
+        the doubled median p-value is conservative by construction, the rejection rate should
+        come out below that. Table&nbsp;4 counts the rejections, and repeats the exercise on
+        trials with the heterogeneous effect of Section&nbsp;4 to measure power.</p>
+    </div>
+    <div class="tablewrap">
+      <table class="data">
+        <caption>Table 4: Rejection rates over independently simulated trials</caption>
+        <thead><tr><th>test</th><th>no heterogeneity, nominal 5%</th><th>no heterogeneity, nominal 10%</th><th>with heterogeneity, nominal 5%</th></tr></thead>
+        <tbody><tr><td class="name">BLP heterogeneity (&beta;<sub>2</sub>)</td>
+<td class="pos">0 of 150 (0.0%)</td>
+<td>1 of 150 (0.7%)</td>
+<td>100 of 100 (100.0%)</td></tr>
+<tr><td class="name">GATES, top minus bottom quartile</td>
+<td class="pos">0 of 150 (0.0%)</td>
+<td>1 of 150 (0.7%)</td>
+<td>100 of 100 (100.0%)</td></tr>
+<tr class="rule"><td class="name">&beta;<sub>2</sub> from a single repetition</td>
+<td>1 of 150 (0.7%)</td>
+<td></td>
+<td>98 of 100 (98.0%)</td></tr></tbody>
+      </table>
+    </div>
+    <p class="sub tnote"><i>Notes:</i> 150 trials without and 100 trials with
+      heterogeneity, each independently simulated and analysed with the full procedure. To keep
+      the runtime at about half an hour, these trials are smaller than the one on this page:
+      1,600 people in
+      400 households and M&nbsp;=&nbsp;10 repetitions
+      of K&nbsp;=&nbsp;2 folds, with the learners, the tournament and the
+      pooling unchanged. The last row is the test a single repetition of the procedure would have
+      delivered.</p>
+    <div class="narrow">
+      <p>Under the null, the pooled &beta;<sub>2</sub> test rejects in
+        0 of 150 (0.0%) trials at a nominal 5 percent and the GATES comparison
+        in 0 of 150 (0.0%): below the nominal level, which is the conservatism the doubled median p-value was expected to show. The median pooled estimate is
+        -0.07 under the null and 1.83 with heterogeneity,
+        where the same tests reject in 100 of 100 (100.0%) and
+        100 of 100 (100.0%) of the trials. A conservative test gives up power
+        somewhere; at this effect size, none of that is visible, and pooling over splits even
+        beats the single repetition, which misses the effect in
+        2 of 100 (2.0%) trials.</p>
+    </div>
+    <details class="codeblock">
+  <summary><span class="lang">R</span><span class="file">code/mc_size_check.R</span><span class="note-txt">one trial of the size check</span><button class="copy" type="button">copy</button></summary>
+  <pre><code><span class="hl-c"># One complete run of the procedure on one freshly simulated trial:</span>
+<span class="hl-c"># tournament, fold-level BLP and GATES, median pooling. Returns the</span>
+<span class="hl-c"># pooled p-values and, for comparison, the p-value a single repetition</span>
+<span class="hl-c"># (one K-fold pass) would have reported.</span>
+run_once &lt;- <span class="hl-k">function</span>(seed, tau_scale) {
+  cfg1 &lt;- cfg_mc
+  cfg1$seed &lt;- seed
+  cfg1$tau_scale &lt;- tau_scale
+  dat &lt;- <span class="hl-f">simulate_trial</span>(cfg1)
+  reps &lt;- <span class="hl-f">lapply</span>(<span class="hl-f">seq_len</span>(cfg1$M), <span class="hl-k">function</span>(m) <span class="hl-f">process_repetition</span>(m, dat, cfg1))
+  blp_rows &lt;- <span class="hl-f">list</span>(); tb_rows &lt;- <span class="hl-f">list</span>(); r &lt;- 0L
+  <span class="hl-k">for</span> (m <span class="hl-k">in</span> <span class="hl-f">seq_along</span>(reps)) {
+    rp &lt;- reps[[m]]
+    <span class="hl-k">for</span> (k <span class="hl-k">in</span> <span class="hl-f">seq_len</span>(cfg1$K)) {
+      idx &lt;- <span class="hl-f">which</span>(rp$folds == k)
+      r &lt;- r + 1L
+      blp_rows[[r]] &lt;- <span class="hl-f">cbind</span>(rep = m, <span class="hl-f">blp_fold</span>(dat, idx, rp$ite))
+      g &lt;- <span class="hl-f">gates_fold</span>(dat, idx, rp$ite, cfg1$n_groups)
+      <span class="hl-k">if</span> (!<span class="hl-f">is.null</span>(g)) tb_rows[[<span class="hl-f">length</span>(tb_rows) + 1L]] &lt;- g$top_bottom
+    }
+  }
+  blp &lt;- <span class="hl-f">do.call</span>(rbind, blp_rows)
+  b2  &lt;- blp[blp$term == <span class="hl-s">&quot;beta2_het&quot;</span>, ]
+  tbd &lt;- <span class="hl-f">do.call</span>(rbind, tb_rows)
+  one &lt;- b2[b2$rep == 1L, ]
+  <span class="hl-f">c</span>(p_beta2    = <span class="hl-f">pool_splits</span>(b2$estimate, b2$se)$p,
+    p_gap      = <span class="hl-f">pool_splits</span>(tbd$estimate, tbd$se)$p,
+    p_single   = <span class="hl-f">pool_splits</span>(one$estimate, one$se)$p,
+    est_beta2  = <span class="hl-f">pool_splits</span>(b2$estimate, b2$se)$est)
+}</code></pre>
+</details>
+  </div></section>
+
+  <section class="band"><div class="wrap">
+    <h2><span class="num">07</span>Does the ensemble earn its place?</h2>
+    <div class="narrow">
+      <p>The demo refits every candidate on each fold, not only the winners, so each learner's
+        own cross-fitted proxy can be compared with the ensemble's. The comparison is on held-out
+        R-loss, the quantity the tournament minimises, with the rank correlation and the RMSE
         against the true effect alongside.</p>
     </div>
     <div class="tablewrap">
       <table class="data">
-        <caption>Each learner alone, against the ensemble of the tournament winners</caption>
+        <caption>Table 5: Each learner alone, against the ensemble of the tournament winners</caption>
         <thead><tr><th>learner</th><th>held-out R-loss</th><th>rank corr. with truth</th><th>RMSE vs truth</th><th>selection rate</th></tr></thead>
         <tbody><tr>
 <td class="name">ranger</td>
@@ -400,7 +541,7 @@ blp_fold &lt;- <span class="hl-k">function</span>(d, idx, ite) {
 <td class="name"><b>ensemble of the winners</b></td>
 <td class="pos">0.1852</td><td>0.941</td>
 <td>0.421</td>
-<td>&mdash;</td></tr><tr>
+<td></td></tr><tr>
 <td class="name">xgboost</td>
 <td class="pos">0.1856</td><td>0.857</td>
 <td>0.414</td>
@@ -424,38 +565,41 @@ blp_fold &lt;- <span class="hl-k">function</span>(d, idx, ite) {
       </table>
     </div>
     <div class="narrow">
-      <p>No single learner is good at both jobs. <b>ranger</b> has the lowest
-        R-loss but comes fifth of 7 at ranking people correctly
-        (0.896). <b>grf</b> ranks people best
+      <p>No single learner is best at everything. <b>ranger</b> has the lowest
+        R-loss but comes fifth of 7 on rank correlation
+        (0.896); <b>grf</b> ranks people best
         (0.949) but comes sixth on R-loss. The
-        ensemble is second on R-loss, within
-        0.00003 of the best, and
-        second on rank correlation at 0.941.</p>
-      <p>That is the case for the ensemble. It does not beat every learner on every metric; it is
-        near the top on all of them without anyone having to know in advance which learner would
-        win. Had the effect been a pure step function, the trees would have won; had it been
-        linear, the lasso would have. The selection rates show the tournament is not settling on
-        one answer: they are spread across the pool and they change from fold to fold.</p>
+        ensemble comes second on R-loss, within
+        0.00003 of the best,
+        second on rank correlation and fourth on RMSE. It wins
+        nothing outright. What it delivers is a position near the top on every metric without the
+        winning learner having to be known in advance, which is the case for running a tournament
+        rather than picking a favourite.</p>
+      <p>The selection rates show that the tournament does not settle on one answer: they are
+        spread across the pool and change from fold to fold.</p>
     </div>
     <figure>
       <div class="plot" id="fig-tournament"></div>
-      <figcaption>Share of the 180 fold-level tournaments in which each learner
-        finished in the top 3, with its median R-loss on the right. No learner
-        wins every time.</figcaption>
+      <figcaption><b>Figure 5:</b> Share of the 180 fold-level tournaments in
+        which each learner finished in the top 3, with its median R-loss on
+        the right. No learner wins every time.</figcaption>
     </figure>
 
     <h3 style="margin-top:3.4rem">References</h3>
-    <ol class="refs"><li><span><a href="https://arxiv.org/abs/1712.04802" target="_blank" rel="noopener">Chernozhukov, V., Demirer, M., Duflo, E. &amp; Fern&aacute;ndez-Val, I. <em>Generic Machine Learning Inference on Heterogeneous Treatment Effects in Randomized Experiments</em>. arXiv:1712.04802; NBER Working Paper 24678.</a><span class="what">The estimands on this page &mdash; BLP, GATES and CLAN &mdash; and the many-splits median aggregation.</span></span></li><li><span><a href="https://arxiv.org/abs/2511.04957" target="_blank" rel="noopener">Fava, B. (2025). <em>Training and Testing with Multiple Splits: A Central Limit Theorem for Split-Sample Estimators</em>. arXiv:2511.04957.</a><span class="what">The asymptotic theory that lets the pooled estimate be treated as an estimator in its own right.</span></span></li><li><span><a href="https://doi.org/10.1093/biomet/asaa076" target="_blank" rel="noopener">Nie, X. &amp; Wager, S. (2021). Quasi-oracle estimation of heterogeneous treatment effects. <em>Biometrika</em> 108(2), 299&ndash;319.</a><span class="what">The R-learner loss that lets six different learners be ranked on one scale.</span></span></li><li><span><a href="https://cran.r-project.org/package=GenericML" target="_blank" rel="noopener"><code class="inline">GenericML</code> (R package)</a><span class="what">Reference implementation of the Chernozhukov et&nbsp;al. estimator.</span></span></li><li><span><a href="https://github.com/bfava/ensembleHTE" target="_blank" rel="noopener"><code class="inline">ensembleHTE</code> (R package)</a><span class="what">Reference implementation of the many-splits version. Use it for production work.</span></span></li></ol>
+    <ol class="refs"><li><span><a href="https://arxiv.org/abs/1712.04802" target="_blank" rel="noopener">Chernozhukov, V., Demirer, M., Duflo, E. &amp; Fern&aacute;ndez-Val, I. <em>Generic Machine Learning Inference on Heterogeneous Treatment Effects in Randomized Experiments</em>. arXiv:1712.04802; NBER Working Paper 24678.</a><span class="what">The estimands on this page (BLP, GATES and CLAN) and the median aggregation over splits with doubled p-values that this script uses.</span></span></li><li><span><a href="https://arxiv.org/abs/2511.04957" target="_blank" rel="noopener">Fava, B. (2025). <em>Training and Testing with Multiple Splits: A Central Limit Theorem for Split-Sample Estimators</em>. arXiv:2511.04957.</a><span class="what">A central limit theorem for split-sample averages: the exact and less conservative alternative to the median pooling used here.</span></span></li><li><span><a href="https://doi.org/10.1093/biomet/asaa076" target="_blank" rel="noopener">Nie, X. &amp; Wager, S. (2021). Quasi-oracle estimation of heterogeneous treatment effects. <em>Biometrika</em> 108(2), 299&ndash;319.</a><span class="what">The R-learner loss that lets six different learners be ranked on one scale.</span></span></li><li><span><a href="https://cran.r-project.org/package=GenericML" target="_blank" rel="noopener"><code class="inline">GenericML</code> (R package)</a><span class="what">Reference implementation of the Chernozhukov et&nbsp;al. estimator.</span></span></li><li><span><a href="https://github.com/bfava/ensembleHTE" target="_blank" rel="noopener"><code class="inline">ensembleHTE</code> (R package)</a><span class="what">Implements the averaged many-splits estimator of Fava (2025). The implementation to use in production work.</span></span></li></ol>
 
     <div class="runbox">
       <h3>Run it</h3>
-      <pre>Rscript code/ensemble_hte_demo.R</pre>
-      <p class="sub" style="font-size:0.95rem">328&thinsp;s on
-        4 cores at M&nbsp;=&nbsp;60, n&nbsp;=&nbsp;3,000. Lower
-        <code class="inline">M</code> for a faster pass. Three differences from a production run:
-        twelve candidate learners rather than six, each tuned by cross-validated search before the
-        run; a baseline nuisance refitted per candidate rather than one shared forest; and winners
-        only refitted, where this script refits everything so section 06 can exist.</p>
+      <pre>Rscript code/ensemble_hte_demo.R
+Rscript code/mc_size_check.R</pre>
+      <p class="sub" style="font-size:0.95rem">The demo takes 655&thinsp;s
+        on 4 cores at M&nbsp;=&nbsp;60 and n&nbsp;=&nbsp;3,000; a
+        lower <code class="inline">M</code> gives a faster pass. The size check takes about half
+        an hour on 8 cores. In the research pipeline this demo is based on, twelve tuned
+        candidates compete rather than six, the baseline nuisance is refitted per candidate
+        rather than shared, and only the winners are refitted; this script refits every candidate
+        so that Section&nbsp;7 can exist. All numbers on this page are read from the results
+        files the two scripts write.</p>
     </div>
   </div></section>
 

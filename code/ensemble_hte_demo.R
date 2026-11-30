@@ -3,20 +3,25 @@
 #
 #  Heterogeneous treatment effects from many sample splits.
 #
-#  A small, self-contained, runnable demonstration of the estimator used
-#  in Chernozhukov, Demirer, Duflo & Fernandez-Val (generic ML) as
-#  re-cast by Fava (2025), "Training and Testing with Multiple Splits:
-#  A Central Limit Theorem for Split-Sample Estimators" (arXiv:2511.04957;
-#  R package `ensembleHTE`, github.com/bfava/ensembleHTE).
+#  A small, self-contained, runnable demonstration of generic machine
+#  learning inference on heterogeneous treatment effects (Chernozhukov,
+#  Demirer, Duflo & Fernandez-Val), with the whole procedure repeated
+#  over many sample splits and pooled by median, as those authors
+#  recommend.
 #
 #  The problem.  In an RCT you can always estimate the ATE. If you want to
 #  know *for whom* the treatment works, you have to learn a CATE proxy from
 #  the data -- and then you are testing a hypothesis you read off the same
 #  data. The generic-ML answer is to split: learn the proxy on one part,
-#  do inference on the other. But a single split is an arbitrary choice,
-#  and the answer moves when you change the seed. Fava's result gives a
-#  CLT for estimators averaged over many splits, which makes "run it 200
-#  times and pool" an inference procedure rather than a robustness check.
+#  do inference on the other. A single split is an arbitrary choice, and
+#  the answer moves with the seed, so point estimates and p-values are
+#  medians over many splits, with the p-values doubled to pay for taking
+#  the median -- valid and deliberately conservative. mc_size_check.R
+#  measures how conservative. Fava (2025, arXiv:2511.04957) proves a CLT
+#  for split-sample AVERAGES, which gives an exact and less conservative
+#  pooled estimator; his package `ensembleHTE`
+#  (github.com/bfava/ensembleHTE) implements it. This script keeps the
+#  median pooling and spells every step out by hand.
 #
 #  What this script does, end to end:
 #    1. simulates a stratified, cluster-randomized trial with a CATE we
@@ -28,9 +33,8 @@
 #       complement and averaged into the proxy for the held-out fold;
 #    3. estimates BLP, GATES and CLAN once per (repetition, fold), on
 #       that fold's rows only;
-#    4. pools the M*K fold-level estimates with the DIRTS convention
-#       (median point estimate, variance-inflated SE) and the min-median
-#       p-value;
+#    4. pools the M*K fold-level estimates by median, with a
+#       spread-inflated SE and the doubled median p-value;
 #    5. reports the pooled numbers next to the truth and writes
 #       ../results/ensemble_hte_demo.json.
 #
@@ -54,6 +58,8 @@ cfg <- list(
   p_treat      = 0.5,      # nominal assignment probability
   n_x          = 10,       # covariates seen by the learners
   sigma        = 0.7,      # outcome noise
+  tau_scale    = 1,        # scales the heterogeneous part of the CATE;
+                           # 0 = no heterogeneity (used by mc_size_check.R)
   M            = 60,       # repetitions (production: 200, ~0.1 * n)
   K            = 3,        # outer folds
   n_groups     = 4,        # GATES groups (quartiles)
@@ -99,9 +105,9 @@ simulate_trial <- function(cfg) {
   }
   D <- D_cl[cluster_id]
 
-  # design-based propensity: realized within-stratum share (section [CH 10]
-  # of the production script). This is the exact assignment probability
-  # under stratified randomization -- not an estimate.
+  # design-based propensity: the realized within-stratum share. This is
+  # the exact assignment probability under stratified randomization --
+  # not an estimate.
   realized <- tapply(D_cl, stratum_cl, mean)
   prop_score <- as.numeric(realized[as.character(stratum)])
 
@@ -115,9 +121,9 @@ simulate_trial <- function(cfg) {
   # No single learner family is right for all three pieces, which is the
   # whole reason to run a tournament instead of picking a favourite.
   mu0  <- 1 + 0.8 * X[, 1] - 0.5 * X[, 2] + 0.4 * X[, 3] * X[, 4] + 0.3 * sin(2 * X[, 5])
-  tau  <- 0.45 * X[, 1] +
+  tau  <- cfg$tau_scale * (0.45 * X[, 1] +
     0.90 * (X[, 1] > 0.5) * (X[, 2] > 0) -
-    0.55 * (X[, 4] < -0.5) + 0.02
+    0.55 * (X[, 4] < -0.5)) + 0.02
   eps  <- cfg$sigma * rnorm(n) + rep(0.3 * rnorm(n_cl), each = cs)
   Y    <- mu0 + D * tau + eps
 
@@ -315,14 +321,20 @@ HT_w <- function(p) 1 / (p * (1 - p))
 
 blp_fold <- function(d, idx, ite) {
   W1 <- d$D[idx] - d$prop_score[idx]
-  W2 <- W1 * (ite[idx] - mean(ite[idx]))
+  S  <- ite[idx] - mean(ite[idx])
+  W2 <- W1 * S
   f  <- lm(y ~ W1 + W2, data = data.frame(y = d$Y[idx], W1 = W1, W2 = W2),
            weights = HT_w(d$prop_score[idx]))
   V  <- vcovCL(f, cluster = d$cluster_id[idx])
   b  <- coef(f)
+  # What each coefficient is estimating in this fold, computed from the
+  # true tau the simulation knows: beta1 targets the mean effect, and
+  # beta2 targets the slope of the true effect on the demeaned proxy --
+  # which exceeds 1 when the proxy is a compressed version of the truth.
   data.frame(term = c("beta1_ate", "beta2_het"),
              estimate = c(b[["W1"]], b[["W2"]]),
-             se = c(sqrt(V["W1", "W1"]), sqrt(V["W2", "W2"])))
+             se = c(sqrt(V["W1", "W1"]), sqrt(V["W2", "W2"])),
+             target = c(mean(d$tau[idx]), cov(d$tau[idx], S) / var(S)))
 }
 
 gates_fold <- function(d, idx, ite, n_groups) {
@@ -362,20 +374,27 @@ clan_fold <- function(d, idx, g, vars, n_groups) {
 }
 
 # ---------------------------------------------------------------------
-# 6. DIRTS pooling and the min-median p-value
+# 6. Pooling across splits: medians, with the p-value doubled
 # ---------------------------------------------------------------------
+#  Median aggregation in the spirit of Chernozhukov et al.:
 #  Pooled point estimate  = median of the M*K fold-level estimates.
 #  Pooled SE              = sqrt( median( se^2 + (est - median)^2 ) ),
-#                           i.e. the sampling variance inflated by the
-#                           across-split spread -- splitting is part of
-#                           the estimator, so its variability belongs in
-#                           the standard error.
+#                           the fold-level sampling variance inflated by
+#                           the across-split spread, so the reported SE
+#                           answers "what would another analyst get with
+#                           another seed", not only "what is the noise
+#                           within this split".
 #  Reported p             = min(1, 2 * min( median_s p+(s), median_s p-(s) ))
-#                           with one-sided p+(s) = 1 - Phi(t_s). Robust to
-#                           the few splits that go the wrong way, and more
-#                           conservative than a Wald test on the pooled SE.
+#                           with one-sided p+(s) = 1 - Phi(t_s), doubled
+#                           as in Chernozhukov et al. to pay for taking
+#                           the median over splits. Conservative by
+#                           construction; mc_size_check.R measures by how
+#                           much. For an exact pooled estimator, average
+#                           over splits instead and use the central limit
+#                           theorem in Fava (2025), implemented in the
+#                           `ensembleHTE` package.
 
-dirts_agg <- function(est, se) {
+pool_splits <- function(est, se) {
   ok <- is.finite(est) & is.finite(se) & se > 0
   est <- est[ok]; se <- se[ok]
   med <- median(est)
@@ -390,6 +409,11 @@ dirts_agg <- function(est, se) {
 # ---------------------------------------------------------------------
 # 7. Run
 # ---------------------------------------------------------------------
+#  mc_size_check.R sets METHODS_LAB_SOURCE_ONLY and sources this file for
+#  its functions; everything below runs only when the script is run as a
+#  script.
+if (!exists("METHODS_LAB_SOURCE_ONLY")) {
+
 cat("simulating trial ...\n")
 dat <- simulate_trial(cfg)
 cat(sprintf("  n = %d in %d clusters, %d strata; p(s) in [%.2f, %.2f]\n",
@@ -430,12 +454,13 @@ clan <- do.call(rbind, clan_rows)
 tour <- do.call(rbind, tour_rows)
 
 blp_out <- do.call(rbind, lapply(split(blp, blp$term),
-                                 function(d) cbind(term = d$term[1], dirts_agg(d$estimate, d$se))))
+                                 function(d) cbind(term = d$term[1], pool_splits(d$estimate, d$se),
+                                                   target = median(d$target))))
 gat_out <- do.call(rbind, lapply(split(gat, gat$term),
-                                 function(d) cbind(term = d$term[1], dirts_agg(d$estimate, d$se))))
-tb_out  <- cbind(term = "top_minus_bottom", dirts_agg(tbd$estimate, tbd$se))
+                                 function(d) cbind(term = d$term[1], pool_splits(d$estimate, d$se))))
+tb_out  <- cbind(term = "top_minus_bottom", pool_splits(tbd$estimate, tbd$se))
 clan_out <- do.call(rbind, lapply(split(clan, clan$variable), function(d)
-  cbind(variable = d$variable[1], dirts_agg(d$estimate, d$se),
+  cbind(variable = d$variable[1], pool_splits(d$estimate, d$se),
         bottom = median(d$bottom), top = median(d$top))))
 
 tour_out <- aggregate(cbind(selection_rate = selected) ~ algorithm, tour, mean)
@@ -448,10 +473,10 @@ tour_out <- tour_out[order(-tour_out$selection_rate), ]
 #  there to deal with.
 per_rep <- do.call(rbind, lapply(split(blp[blp$term == "beta2_het", ], 
                                        blp$rep[blp$term == "beta2_het"]),
-                                 function(d) dirts_agg(d$estimate, d$se)))
+                                 function(d) pool_splits(d$estimate, d$se)))
 per_rep_b1 <- do.call(rbind, lapply(split(blp[blp$term == "beta1_ate", ],
                                           blp$rep[blp$term == "beta1_ate"]),
-                                    function(d) dirts_agg(d$estimate, d$se)))
+                                    function(d) pool_splits(d$estimate, d$se)))
 
 # --- ensemble against each learner on its own -----------------------
 #  Cross-fitted proxies, averaged over repetitions, compared with the
@@ -480,7 +505,7 @@ solo <- solo[order(solo$holdout_rloss), ]   # the loss the tournament actually m
 g_last <- gates_fold(dat, seq_len(dat$n), proxy_mean, cfg$n_groups)
 true_by_group <- tapply(dat$tau, g_last$group_id, mean)
 
-cat("\n--- BLP (fold-level, DIRTS-pooled) ---\n"); print(blp_out, row.names = FALSE)
+cat("\n--- BLP (fold-level, median-pooled) ---\n"); print(blp_out, row.names = FALSE)
 cat("\n--- GATES ---\n"); print(rbind(gat_out, tb_out), row.names = FALSE)
 cat("\n--- CLAN (most- minus least-affected quartile) ---\n"); print(clan_out, row.names = FALSE)
 cat("\n--- Tournament ---\n"); print(tour_out, row.names = FALSE)
@@ -527,3 +552,5 @@ json <- list(
 write(toJSON(json, auto_unbox = TRUE, digits = 6, na = "null"),
       file.path(out_dir, "ensemble_hte_demo.json"))
 cat(sprintf("\nwrote %s\n", normalizePath(file.path(out_dir, "ensemble_hte_demo.json"))))
+
+}

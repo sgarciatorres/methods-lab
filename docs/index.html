@@ -48,8 +48,9 @@
         <p><b>For:</b> finding out who a treatment helps, in a randomised trial, without
           data-mining the answer.</p>
         <p>The estimands are Chernozhukov, Demirer, Duflo and Fern&aacute;ndez-Val's: the best
-          linear predictor, sorted group effects and classification analysis. The implementation
-          pools over 180 sample splits following Fava (2025).</p>
+          linear predictor, sorted group effects and classification analysis, estimated fold by
+          fold, pooled by median over 180 sample splits, and
+          accompanied by a simulation check of the pooled test's size.</p>
         <p class="sub" style="font-size:0.95rem">On the simulated trial: true average effect
           -0.019, estimated 0.009
           (p&nbsp;=&nbsp;0.93). Heterogeneity is strongly present:
@@ -69,14 +70,12 @@
           missing features without the outcome, handling the imbalance, setting the threshold, and
           validating the predicted shares. It also examines whether oversampling improves the
           predictions and how performance changes as the outcome becomes rarer.</p>
-        <p class="sub" style="font-size:0.95rem">On the simulated survey:
-          3.1% positive class, about 1 in
-          32. The model reaches PR-AUC
-          0.27 against 0.031
-          for random ranking, and flags 4.3% of
-          students against a true 3.1%. Its cell-level
-          correlation of 0.55 is
-          95% of what the cell sizes allow.</p>
+        <p class="sub" style="font-size:0.95rem">On the simulated survey,
+          2.6% of respondents report carrying a weapon, against
+          3.8% of the students who skipped the question. Filling
+          in the gaps with recalibrated probabilities reduces the error in the overall share from
+          0.46 to 0.22 percentage points,
+          averaged over 5 simulated surveys.</p>
         <p class="go"><a href="imbalanced-prediction.html">Open</a></p>
       </article>
     </div>
@@ -85,20 +84,22 @@
   <section class="band"><div class="wrap">
     <h2>How to use these pages</h2>
     <div class="narrow">
-      <p>Read the goal box at the top of a page to see whether the method fits your problem. The
-        code is folded; open it when you want the detail. Every number in the text, in the tables
-        and in the figures is read from the JSON the scripts write, so the pages cannot drift from
-        the code.</p>
+      <p>The goal box at the top of each page states what the method is for, which should be
+        enough to decide whether it fits a given problem. The code is folded so that the text
+        leads, and opens in place. Every number in the text, in the tables and in the figures is
+        read from the results files the scripts write, so the pages cannot drift from the
+        code.</p>
       <p>Each demo simulates its own data with a known answer. That is deliberate: real data
-        cannot tell you whether an estimator recovered the truth, and an implementation that
-        cannot recover a planted truth should not be pointed at data where nobody knows it.</p>
+        cannot show whether an estimator recovered the truth, and an implementation that cannot
+        recover a planted truth should not be pointed at data where nobody knows it.</p>
     </div>
 
     <div class="runbox">
       <h3>Run them</h3>
       <pre># from the repository root
-Rscript code/ensemble_hte_demo.R            # ~5 min on 4 cores
-python  code/imbalanced_prediction_demo.py  # ~10 min</pre>
+Rscript code/ensemble_hte_demo.R            # ~11 min on 4 cores
+python  code/imbalanced_prediction_demo.py  # ~28 min
+Rscript code/mc_size_check.R                # size and power of the pooled test, ~30 min</pre>
       <p class="sub" style="font-size:0.95rem">R needs <code class="inline">ranger</code>,
         <code class="inline">grf</code>, <code class="inline">glmnet</code>,
         <code class="inline">xgboost</code>, <code class="inline">rpart</code>,
