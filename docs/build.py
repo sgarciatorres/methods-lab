@@ -155,6 +155,8 @@ CSS_VER = _ver("lab.css")
 def page(title: str, here: str, body: str, data_blocks: str = LAB_JS, standalone=True) -> str:
     head = f"""<title>{title}</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 {FONTS}
 <link rel="stylesheet" href="lab.css?v={CSS_VER}">
 {THEME_BOOT}"""
@@ -1633,11 +1635,12 @@ def main():
     hte_body, hte_data = build_hte()
     imb_body, imb_data = build_imb()
 
+    # GitHub Pages serves index.html as is, so it must be a full document:
+    # without a doctype and viewport tag, phones show it as a shrunken
+    # desktop page. `overview.html` is the same page, kept because the
+    # sibling pages link back to it.
     (HERE / "index.html").write_text(
-        page("Methods Lab", "home", idx, standalone=False))
-    # The artifact's root page is the fragment above; `overview.html` is the
-    # same content as a standalone document, so the sibling pages have a real
-    # file to link back to.
+        page("Methods Lab", "home", idx, standalone=True))
     (HERE / "overview.html").write_text(
         page("Methods Lab", "home", idx, standalone=True))
     (HERE / "ensemble-hte.html").write_text(
